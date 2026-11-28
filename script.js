@@ -1,90 +1,150 @@
 
 // ======================================================
 // VALORLY - PERSONAL FINANCE TRACKER
-// Original dashboard + Supabase authentication + cloud sync
+// Dashboard + Supabase Authentication + Cloud Sync
 // ======================================================
 
-// ---------- Setup ----------
+// ---------- SETUP ----------
 const CATS = {
   expense: {
-    Food: "🍽️", Transport: "🚌", Rent: "🏠",
-    Shopping: "🛍️", Bills: "💡", Health: "🏥",
-    Entertainment: "🎬", Miscellaneous: "🧾"
+    Food: "🍽️",
+    Transport: "🚌",
+    Rent: "🏠",
+    Shopping: "🛍️",
+    Bills: "💡",
+    Health: "🏥",
+    Entertainment: "🎬",
+    Miscellaneous: "🧾"
   },
   income: {
-    Salary: "💼", Freelance: "💻", Other: "💰"
-  },
+    Salary: "💼",
+    Freelance: "💻",
+    Other: "💰"
+  }
 };
 
 const ICON = { ...CATS.expense, ...CATS.income };
+
 const COLORS = [
   "#A58D66", "#5FA3B2", "#C0D5D6", "#407E8C",
   "#D4BE94", "#2B6678", "#8FB8C0", "#7A6A4A"
 ];
+
 const FIXED = ["Rent", "Bills"];
 
 const $ = (id) => document.getElementById(id);
 
-let transactions = JSON.parse(localStorage.getItem("transactions") || "[]");
-let goal = JSON.parse(localStorage.getItem("goal") || "null");
-let jars = JSON.parse(localStorage.getItem("jars") || "[]");
+// Safe event listener: prevents null addEventListener errors.
+function on(id, event, handler) {
+  const element = $(id);
 
-let currentType = "expense";
-let pie, bars;
+  if (element) {
+    element.addEventListener(event, handler);
+  } else {
+    console.warn(`Valorly: Missing HTML element #${id}`);
+  }
+}
 
 const AUTH = window.valorlySupabase || null;
-const GUEST_BACKUP_KEY = "valorly_guest_backup";
-const ACTIVE_USER_KEY = "valorly_active_uid";
+
+const LOCK_KEY = "valorlyPattern";
 const WINS_KEY = "winsEarned";
 const JARS_KEY = "jars";
+const GUEST_BACKUP_KEY = "valorly_guest_backup";
+const ACTIVE_USER_KEY = "valorly_active_uid";
 
+let transactions = readJSON("transactions", []);
+let goal = readJSON("goal", null);
+let jars = readJSON(JARS_KEY, []);
+
+let currentType = "expense";
 let currentUser = null;
+let pie = null;
+let bars = null;
 let syncTimer = null;
 let syncing = false;
 let authMode = "login";
-let toastTimer;
+let toastTimer = null;
+let syncAgain = false;
 
-// ---------- Safe element helper ----------
-function h(tag, cls, ...kids) {
-  const e = document.createElement(tag);
-  if (cls) e.className = cls;
-  kids.forEach((k) => e.append(k));
-  return e;
+// ---------- STORAGE HELPERS ----------
+function readJSON(key, fallback) {
+  try {
+    const value = JSON.parse(localStorage.getItem(key));
+    return value === null ? fallback : value;
+  } catch (error) {
+    console.warn(`Valorly: Could not read ${key}`, error);
+    return fallback;
+  }
 }
 
-const money = (paise) =>
-  new Intl.NumberFormat("en-IN", {
+function h(tag, cls, ...kids) {
+  const element = document.createElement(tag);
+
+  if (cls) element.className = cls;
+
+  kids.forEach((kid) => {
+    if (kid !== null && kid !== undefined) {
+      element.append(kid);
+    }
+  });
+
+  return element;
+}
+
+function money(paise) {
+  return new Intl.NumberFormat("en-IN", {
     style: "currency",
     currency: "INR",
     maximumFractionDigits: 0
-  }).format(paise / 100);
-
-const today = () => new Date().toLocaleDateString("en-CA");
-
-// ---------- Local storage ----------
-function save() {
-  localStorage.setItem("transactions", JSON.stringify(transactions));
-  scheduleCloudSync();
+  }).format((Number(paise) || 0) / 100);
 }
 
-function saveJars() {
-  localStorage.setItem(JARS_KEY, JSON.stringify(jars));
-  scheduleCloudSync();
+function today() {
+  const d = new Date();
+
+  return [
+    d.getFullYear(),
+    String(d.getMonth() + 1).padStart(2, "0"),
+    String(d.getDate()).padStart(2, "0")
+  ].join("-");
 }
 
-function saveGoal() {
-  localStorage.setItem("goal", JSON.stringify(goal));
-  scheduleCloudSync();
+function dayStr(d) {
+  return [
+    d.getFullYear(),
+    String(d.getMonth() + 1).padStart(2, "0"),
+    String(d.getDate()).padStart(2, "0")
+  ].join("-");
 }
 
-// ---------- UUID helper ----------
+function toast(message) {
+  const element = $("toast");
+  if (!element) return;
+
+  element.textContent = message;
+  element.classList.add("show");
+
+  clearTimeout(toastTimer);
+
+  toastTimer = setTimeout(() => {
+    element.classList.remove("show");
+  }, 3500);
+}
+
+// ---------- UUID HELPERS ----------
 function makeUUID() {
-  if (crypto.randomUUID) return crypto.randomUUID();
+  if (window.crypto && crypto.randomUUID) {
+    return crypto.randomUUID();
+  }
 
-  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(/[xy]/g, (c) => {
-    const r = Math.random() * 16 | 0;
-    return (c === "x" ? r : (r & 3 | 8)).toString(16);
-  });
+  return "xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx".replace(
+    /[xy]/g,
+    (c) => {
+      const r = Math.random() * 16 | 0;
+      return (c === "x" ? r : (r & 3 | 8)).toString(16);
+    }
+  );
 }
 
 function isUUID(value) {
@@ -101,40 +161,69 @@ function normalizeIds() {
     if (!isUUID(j.id)) j.id = makeUUID();
   });
 
-  // Save locally without triggering another sync.
   localStorage.setItem("transactions", JSON.stringify(transactions));
   localStorage.setItem(JARS_KEY, JSON.stringify(jars));
 }
 
-// ---------- Form ----------
-function fillCategories() {
-  const sel = $("category");
-  sel.innerHTML = "";
+// ---------- SAVE HELPERS ----------
+function save() {
+  localStorage.setItem("transactions", JSON.stringify(transactions));
+  scheduleCloudSync();
+}
 
-  Object.keys(CATS[currentType]).forEach((c) => {
-    sel.append(new Option(`${ICON[c]} ${c}`, c));
+function saveJars() {
+  localStorage.setItem(JARS_KEY, JSON.stringify(jars));
+  scheduleCloudSync();
+}
+
+function saveGoal() {
+  localStorage.setItem("goal", JSON.stringify(goal));
+  scheduleCloudSync();
+}
+
+// ======================================================
+// TRANSACTIONS
+// ======================================================
+
+function fillCategories() {
+  const select = $("category");
+  if (!select) return;
+
+  select.innerHTML = "";
+
+  Object.keys(CATS[currentType]).forEach((category) => {
+    select.append(
+      new Option(`${ICON[category]} ${category}`, category)
+    );
   });
 }
 
-document.querySelectorAll("#type-toggle button").forEach((b) =>
-  b.addEventListener("click", () => {
-    currentType = b.dataset.type;
+document.querySelectorAll("#type-toggle button").forEach((button) => {
+  button.addEventListener("click", () => {
+    currentType = button.dataset.type;
 
-    document.querySelectorAll("#type-toggle button").forEach((x) =>
-      x.classList.toggle("on", x === b)
-    );
+    document.querySelectorAll("#type-toggle button").forEach((b) => {
+      b.classList.toggle("on", b === button);
+    });
 
     fillCategories();
-  })
-);
+  });
+});
 
-$("form").addEventListener("submit", (e) => {
-  e.preventDefault();
+on("form", "submit", (event) => {
+  event.preventDefault();
 
-  const amount = Number($("amount").value);
+  const amount = Number($("amount")?.value);
+  const category = $("category")?.value;
+  const date = $("date")?.value;
 
   if (!Number.isFinite(amount) || amount <= 0) {
     toast("Please enter a valid amount.");
+    return;
+  }
+
+  if (!date || !category) {
+    toast("Please complete all required fields.");
     return;
   }
 
@@ -142,236 +231,305 @@ $("form").addEventListener("submit", (e) => {
     id: makeUUID(),
     type: currentType,
     amount: Math.round(amount * 100),
-    category: $("category").value,
-    date: $("date").value,
-    note: $("note").value.trim(),
+    category,
+    date,
+    note: $("note")?.value.trim() || ""
   });
 
   save();
-  e.target.reset();
-  $("date").value = today();
+
+  event.target.reset();
+
+  if ($("date")) $("date").value = today();
+
   render();
   go("home");
+
+  toast("Transaction added successfully.");
 });
 
-function removeTx(id) {
-  transactions = transactions.filter((t) => String(t.id) !== String(id));
-  save();
-  render();
+async function deleteCloudTransaction(id) {
+  if (!currentUser || !AUTH || !isUUID(id)) return;
 
-  // Delete only the selected transaction from the signed-in user's cloud data.
-  if (currentUser && AUTH && isUUID(id)) {
-    AUTH.from("transactions")
-      .delete()
-      .eq("id", id)
-      .eq("user_id", currentUser.id)
-      .then(({ error }) => {
-        if (error) {
-          console.error("Could not delete cloud transaction:", error);
-          toast("Deleted locally. Cloud deletion needs attention.");
-        }
-      });
+  const { error } = await AUTH
+    .from("transactions")
+    .delete()
+    .eq("id", id)
+    .eq("user_id", currentUser.id);
+
+  if (error) {
+    console.error("Cloud transaction deletion failed:", error);
+    toast("Deleted locally. Cloud deletion needs attention.");
   }
 }
 
-// ---------- Data helpers ----------
+function removeTx(id) {
+  transactions = transactions.filter(
+    (t) => String(t.id) !== String(id)
+  );
+
+  save();
+  render();
+
+  deleteCloudTransaction(id);
+}
+
+// ---------- TRANSACTION DATA ----------
 function filtered() {
-  const m = $("filter-month").value;
-  return m ? transactions.filter((t) => t.date.startsWith(m)) : transactions;
+  const month = $("filter-month")?.value || "";
+
+  return month
+    ? transactions.filter((t) => t.date.startsWith(month))
+    : transactions;
 }
 
 function breakdown(list) {
   const map = {};
 
-  list.filter((t) => t.type === "expense").forEach((t) => {
-    map[t.category] = map[t.category] || {
-      cat: t.category,
-      total: 0,
-      count: 0
-    };
+  list
+    .filter((t) => t.type === "expense")
+    .forEach((t) => {
+      if (!map[t.category]) {
+        map[t.category] = {
+          cat: t.category,
+          total: 0,
+          count: 0
+        };
+      }
 
-    map[t.category].total += t.amount;
-    map[t.category].count++;
-  });
+      map[t.category].total += Number(t.amount) || 0;
+      map[t.category].count++;
+    });
 
   return Object.values(map).sort((a, b) => b.total - a.total);
 }
 
-const sum = (list, type) =>
-  list.filter((t) => t.type === type)
-    .reduce((s, t) => s + t.amount, 0);
+function sum(list, type) {
+  return list
+    .filter((t) => t.type === type)
+    .reduce((total, t) => total + (Number(t.amount) || 0), 0);
+}
 
-// ---------- Renderers ----------
+// ======================================================
+// DASHBOARD
+// ======================================================
+
 function renderSummary(list) {
-  const inc = sum(list, "income");
-  const exp = sum(list, "expense");
+  const income = sum(list, "income");
+  const expenses = sum(list, "expense");
 
-  $("income").textContent = money(inc);
-  $("expenses").textContent = money(exp);
-  $("balance").textContent = money(inc - exp);
+  if ($("income")) $("income").textContent = money(income);
+  if ($("expenses")) $("expenses").textContent = money(expenses);
+  if ($("balance")) $("balance").textContent = money(income - expenses);
 
-  $("rate").textContent = inc
-    ? Math.round(((inc - exp) / inc) * 100) + "%"
-    : "0%";
+  if ($("rate")) {
+    $("rate").textContent = income
+      ? Math.round(((income - expenses) / income) * 100) + "%"
+      : "0%";
+  }
 }
 
 function renderCharts(list) {
-  const b = breakdown(list);
+  if (typeof Chart === "undefined") {
+    console.warn("Valorly: Chart.js is not loaded.");
+    return;
+  }
+
+  const pieCanvas = $("pie");
+  const barCanvas = $("bars");
+
+  if (!pieCanvas && !barCanvas) return;
 
   Chart.defaults.font.family = "Inter, sans-serif";
   Chart.defaults.color = "#E5E1DD";
 
-  const tip = {
+  const tooltip = {
     callbacks: {
-      label: (c) =>
-        ` ${c.label || c.dataset.label}: ₹${Number(c.raw).toLocaleString("en-IN")}`
+      label: (context) =>
+        ` ${context.label || context.dataset.label}: ₹${Number(context.raw).toLocaleString("en-IN")}`
     }
   };
 
-  if (pie) pie.destroy();
+  if (pieCanvas) {
+    const categories = breakdown(list);
 
-  pie = new Chart($("pie"), {
-    type: "doughnut",
-    data: {
-      labels: b.map((x) => x.cat),
-      datasets: [{
-        data: b.map((x) => x.total / 100),
-        backgroundColor: COLORS,
-        borderColor: "#0A4560",
-        borderWidth: 3
-      }]
-    },
-    options: {
-      maintainAspectRatio: false,
-      cutout: "62%",
-      plugins: {
-        legend: {
-          position: "bottom",
-          labels: { usePointStyle: true }
-        },
-        tooltip: tip
+    if (pie) pie.destroy();
+
+    pie = new Chart(pieCanvas, {
+      type: "doughnut",
+      data: {
+        labels: categories.map((x) => x.cat),
+        datasets: [{
+          data: categories.map((x) => x.total / 100),
+          backgroundColor: COLORS,
+          borderColor: "#0A4560",
+          borderWidth: 3
+        }]
+      },
+      options: {
+        maintainAspectRatio: false,
+        cutout: "62%",
+        plugins: {
+          legend: {
+            position: "bottom",
+            labels: { usePointStyle: true }
+          },
+          tooltip
+        }
       }
-    },
-  });
-
-  // Last 6 months.
-  const months = [];
-  const d = new Date();
-
-  for (let i = 5; i >= 0; i--) {
-    const x = new Date(d.getFullYear(), d.getMonth() - i, 1);
-
-    months.push(
-      x.getFullYear() + "-" +
-      String(x.getMonth() + 1).padStart(2, "0")
-    );
+    });
   }
 
-  const pick = (m, type) =>
-    sum(transactions.filter((t) => t.date.startsWith(m)), type) / 100;
+  if (barCanvas) {
+    const months = [];
+    const now = new Date();
 
-  if (bars) bars.destroy();
+    for (let i = 5; i >= 0; i--) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
 
-  bars = new Chart($("bars"), {
-    type: "bar",
-    data: {
-      labels: months.map((m) =>
-        new Date(m + "-01").toLocaleDateString("en-IN", { month: "short" })
-      ),
-      datasets: [
-        {
-          label: "Income",
-          data: months.map((m) => pick(m, "income")),
-          backgroundColor: "#5FA3B2",
-          borderRadius: 3
-        },
-        {
-          label: "Expenses",
-          data: months.map((m) => pick(m, "expense")),
-          backgroundColor: "#A58D66",
-          borderRadius: 3
-        },
-      ],
-    },
-    options: {
-      maintainAspectRatio: false,
-      plugins: {
-        legend: {
-          position: "bottom",
-          labels: { usePointStyle: true }
-        },
-        tooltip: tip
-      },
-      scales: {
-        y: {
-          grid: { color: "rgba(192,213,214,.15)" },
-          ticks: {
-            callback: (v) => "₹" + v.toLocaleString("en-IN")
+      months.push(
+        d.getFullYear() + "-" +
+        String(d.getMonth() + 1).padStart(2, "0")
+      );
+    }
+
+    const pick = (month, type) =>
+      sum(
+        transactions.filter((t) => t.date.startsWith(month)),
+        type
+      ) / 100;
+
+    if (bars) bars.destroy();
+
+    bars = new Chart(barCanvas, {
+      type: "bar",
+      data: {
+        labels: months.map((month) =>
+          new Date(month + "-01").toLocaleDateString(
+            "en-IN",
+            { month: "short" }
+          )
+        ),
+        datasets: [
+          {
+            label: "Income",
+            data: months.map((m) => pick(m, "income")),
+            backgroundColor: "#5FA3B2",
+            borderRadius: 3
+          },
+          {
+            label: "Expenses",
+            data: months.map((m) => pick(m, "expense")),
+            backgroundColor: "#A58D66",
+            borderRadius: 3
           }
-        },
-        x: { grid: { display: false } }
+        ]
       },
-    },
-  });
+      options: {
+        maintainAspectRatio: false,
+        plugins: {
+          legend: {
+            position: "bottom",
+            labels: { usePointStyle: true }
+          },
+          tooltip
+        },
+        scales: {
+          y: {
+            grid: { color: "rgba(192,213,214,.15)" },
+            ticks: {
+              callback: (v) => "₹" + v.toLocaleString("en-IN")
+            }
+          },
+          x: {
+            grid: { display: false }
+          }
+        }
+      }
+    });
+  }
 }
 
 function renderInsights(list) {
   const box = $("insights");
+  if (!box) return;
+
   box.innerHTML = "";
 
-  const b = breakdown(list);
+  const categories = breakdown(list);
 
-  if (!b.length) {
-    box.append(h("p", "empty",
-      "Add an expense or load demo data to see where your money goes."
-    ));
+  if (!categories.length) {
+    box.append(
+      h("p", "empty",
+        "Add an expense or load demo data to see where your money goes.")
+    );
     return;
   }
 
-  const total = b.reduce((s, x) => s + x.total, 0);
+  const total = categories.reduce((s, x) => s + x.total, 0);
   const pct = (v) => Math.round((v / total) * 100);
 
-  const top = b[0];
-  const freq = [...b].sort((a, c) => c.count - a.count)[0];
-  const miscIdx = b.findIndex((x) => x.cat === "Miscellaneous");
-  const misc = b[miscIdx];
+  const top = categories[0];
+
+  const freq = [...categories].sort(
+    (a, b) => b.count - a.count
+  )[0];
+
+  const miscIndex = categories.findIndex(
+    (x) => x.cat === "Miscellaneous"
+  );
+
+  const misc = categories[miscIndex];
 
   const stats = h("div", "stats");
 
   const stat = (cls, label, big, sub) =>
-    h("div", "stat " + cls,
+    h(
+      "div",
+      "stat " + cls,
       h("small", "", label),
       h("strong", "", big),
       h("span", "", sub)
     );
 
   stats.append(
-    stat("", "Most money spent on",
+    stat(
+      "",
+      "Most money spent on",
       `${ICON[top.cat] || "📌"} ${top.cat}`,
       `${money(top.total)} (${pct(top.total)}% of spending)`
     ),
-
-    stat("", "Used most often",
+    stat(
+      "",
+      "Used most often",
       `${ICON[freq.cat] || "📌"} ${freq.cat}`,
       `${freq.count} transactions`
     ),
-
     misc
-      ? stat("misc", "Miscellaneous",
+      ? stat(
+          "misc",
+          "Miscellaneous",
           `${money(misc.total)} (${pct(misc.total)}%)`,
-          `Ranks #${miscIdx + 1} of ${b.length}.` +
+          `Ranks #${miscIndex + 1} of ${categories.length}.` +
           (pct(misc.total) >= 10
-            ? " That's high. Try giving these purchases proper categories."
+            ? " Try giving these purchases proper categories."
             : " Looks under control.")
         )
-      : stat("misc", "Miscellaneous", "₹0", "Nothing uncategorised. Nice.")
+      : stat(
+          "misc",
+          "Miscellaneous",
+          "₹0",
+          "Nothing uncategorised. Nice."
+        )
   );
 
   box.append(stats);
 
-  b.forEach((x, i) => {
-    const row = h("div",
-      "rank" + (i === 0 ? " top" : "") +
+  categories.forEach((x, index) => {
+    const row = h(
+      "div",
+      "rank" +
+      (index === 0 ? " top" : "") +
       (x.cat === "Miscellaneous" ? " misc" : "")
     );
 
@@ -392,42 +550,54 @@ function renderTable(list) {
   const body = $("table-body");
   const foot = $("table-foot");
 
+  if (!body || !foot) return;
+
   body.innerHTML = "";
   foot.innerHTML = "";
 
-  const b = breakdown(list);
+  const categories = breakdown(list);
 
-  if (!b.length) {
+  if (!categories.length) {
     const td = h("td", "empty", "No spending to show yet.");
     td.colSpan = 5;
     body.append(h("tr", "", td));
     return;
   }
 
-  const total = b.reduce((s, x) => s + x.total, 0);
-  const count = b.reduce((s, x) => s + x.count, 0);
+  const total = categories.reduce((s, x) => s + x.total, 0);
+  const count = categories.reduce((s, x) => s + x.count, 0);
 
-  b.forEach((x) =>
-    body.append(h("tr", "",
-      h("td", "", `${ICON[x.cat] || "📌"} ${x.cat}`),
-      h("td", "num", String(x.count)),
-      h("td", "num", money(x.total)),
-      h("td", "num", Math.round((x.total / total) * 100) + "%"),
-      h("td", "num", money(x.total / x.count))
-    ))
+  categories.forEach((x) => {
+    body.append(
+      h(
+        "tr",
+        "",
+        h("td", "", `${ICON[x.cat] || "📌"} ${x.cat}`),
+        h("td", "num", String(x.count)),
+        h("td", "num", money(x.total)),
+        h("td", "num", Math.round((x.total / total) * 100) + "%"),
+        h("td", "num", money(x.total / x.count))
+      )
+    );
+  });
+
+  foot.append(
+    h(
+      "tr",
+      "",
+      h("td", "", "Total"),
+      h("td", "num", String(count)),
+      h("td", "num", money(total)),
+      h("td", "num", "100%"),
+      h("td", "num", money(total / count))
+    )
   );
-
-  foot.append(h("tr", "",
-    h("td", "", "Total"),
-    h("td", "num", String(count)),
-    h("td", "num", money(total)),
-    h("td", "num", "100%"),
-    h("td", "num", money(total / count))
-  ));
 }
 
 function renderList(list) {
   const ul = $("list");
+  if (!ul) return;
+
   ul.innerHTML = "";
 
   if (!list.length) {
@@ -435,66 +605,96 @@ function renderList(list) {
     return;
   }
 
-  [...list].sort((a, b) => b.date.localeCompare(a.date)).forEach((t) => {
-    const del = h("button", "delete", "✕");
-    del.title = "Delete";
+  [...list]
+    .sort((a, b) => b.date.localeCompare(a.date))
+    .forEach((t) => {
+      const del = h("button", "delete", "✕");
+      del.type = "button";
+      del.title = "Delete";
 
-    del.addEventListener("click", () => removeTx(t.id));
+      del.addEventListener("click", () => removeTx(t.id));
 
-    ul.append(h("li", "",
-      h("span", "ico", ICON[t.category] || "📌"),
-      h("div", "info",
-        h("strong", "", t.category),
-        h("small", "", t.date + (t.note ? " · " + t.note : ""))
-      ),
-      h("span", t.type + "-amt",
-        (t.type === "income" ? "+" : "−") + money(t.amount)
-      ),
-      del
-    ));
-  });
+      ul.append(
+        h(
+          "li",
+          "",
+          h("span", "ico", ICON[t.category] || "📌"),
+          h(
+            "div",
+            "info",
+            h("strong", "", t.category),
+            h("small", "", t.date + (t.note ? " · " + t.note : ""))
+          ),
+          h(
+            "span",
+            t.type + "-amt",
+            (t.type === "income" ? "+" : "−") + money(t.amount)
+          ),
+          del
+        )
+      );
+    });
 }
 
-// ---------- Big purchase planner ----------
-$("goal-form").addEventListener("submit", (e) => {
-  e.preventDefault();
+// ======================================================
+// PURCHASE PLANNER
+// ======================================================
 
-  const cost = Number($("goal-cost").value);
+on("goal-form", "submit", (event) => {
+  event.preventDefault();
+
+  const cost = Number($("goal-cost")?.value);
+  const name = $("goal-name")?.value.trim();
+  const date = $("goal-date")?.value;
 
   if (!Number.isFinite(cost) || cost <= 0) {
     toast("Please enter a valid purchase cost.");
     return;
   }
 
+  if (!name || !date) {
+    toast("Please complete all purchase plan fields.");
+    return;
+  }
+
   goal = {
-    name: $("goal-name").value.trim(),
+    name,
     cost: Math.round(cost * 100),
-    date: $("goal-date").value
+    date
   };
 
   saveGoal();
   renderPlan();
+
+  toast("Purchase plan saved.");
 });
 
 function renderPlan() {
   const box = $("plan");
+  if (!box) return;
+
   box.innerHTML = "";
 
   if (!goal) return;
 
-  $("goal-name").value = goal.name;
-  $("goal-cost").value = goal.cost / 100;
-  $("goal-date").value = goal.date;
+  if ($("goal-name")) $("goal-name").value = goal.name;
+  if ($("goal-cost")) $("goal-cost").value = goal.cost / 100;
+  if ($("goal-date")) $("goal-date").value = goal.date;
 
   const days = Math.ceil(
-    (new Date(goal.date) - new Date(today())) / 86400000
+    (new Date(goal.date + "T00:00:00") -
+      new Date(today() + "T00:00:00")) / 86400000
   );
 
   if (days <= 0) {
-    box.append(h("div", "verdict bad",
-      h("h3", "", "Pick a future date"),
-      h("p", "", "The target date has already passed.")
-    ));
+    box.append(
+      h(
+        "div",
+        "verdict bad",
+        h("h3", "", "Pick a future date"),
+        h("p", "", "The target date has already passed.")
+      )
+    );
     return;
   }
 
@@ -505,13 +705,14 @@ function renderPlan() {
     new Set(transactions.map((t) => t.date.slice(0, 7))).size || 1;
 
   const avgNet =
-    (sum(transactions, "income") - sum(transactions, "expense")) /
-    activeMonths;
+    (sum(transactions, "income") -
+      sum(transactions, "expense")) / activeMonths;
 
   const saving = Math.max(avgNet, 0);
   const gap = needed - saving;
 
-  let cls, title;
+  let cls;
+  let title;
 
   if (!transactions.length) {
     cls = "warn";
@@ -527,63 +728,88 @@ function renderPlan() {
     title = `The ${goal.name} is a stretch by this date`;
   }
 
-  const v = h("div", "verdict " + cls, h("h3", "", title));
+  const verdict = h(
+    "div",
+    "verdict " + cls,
+    h("h3", "", title)
+  );
 
-  v.append(h("p", "",
-    `You need ${money(needed)} per month for ${monthsLeft.toFixed(1)} months. Your average monthly savings are ${money(avgNet)}.`
-  ));
+  verdict.append(
+    h(
+      "p",
+      "",
+      `You need ${money(needed)} per month for ${monthsLeft.toFixed(1)} months. Your average monthly savings are ${money(avgNet)}.`
+    )
+  );
 
   if (transactions.length && gap > 0) {
     const ul = h("ul");
-    const months = Math.max(activeMonths, 1);
 
     const cuts = breakdown(transactions)
       .filter((x) => !FIXED.includes(x.cat))
       .slice(0, 3)
       .map((x) => ({
         cat: x.cat,
-        save: (x.total / months) * 0.2
+        save: (x.total / activeMonths) * 0.2
       }));
 
     const cutTotal = cuts.reduce((s, c) => s + c.save, 0);
 
-    cuts.forEach((c) =>
-      ul.append(h("li", "",
-        `Trim ${c.cat} by 20% to free up about ${money(c.save)} a month.`
-      ))
-    );
+    cuts.forEach((c) => {
+      ul.append(
+        h(
+          "li",
+          "",
+          `Trim ${c.cat} by 20% to free up about ${money(c.save)} a month.`
+        )
+      );
+    });
 
-    ul.append(h("li", "",
-      cutTotal >= gap
-        ? "Together, these cuts cover your monthly gap."
-        : `These cuts cover ${money(cutTotal)} of the ${money(gap)} gap. You'd also need a later date or more income.`
-    ));
+    ul.append(
+      h(
+        "li",
+        "",
+        cutTotal >= gap
+          ? "Together, these cuts cover your monthly gap."
+          : `These cuts cover ${money(cutTotal)} of the ${money(gap)} gap. You may need a later date or more income.`
+      )
+    );
 
     if (saving > 0) {
       const wait = new Date();
       wait.setMonth(wait.getMonth() + Math.ceil(goal.cost / saving));
 
-      ul.append(h("li", "",
-        `At your current savings pace, you could buy it around ${wait.toLocaleDateString("en-IN", { month: "long", year: "numeric" })} with no changes.`
-      ));
+      ul.append(
+        h(
+          "li",
+          "",
+          `At your current savings pace, you could buy it around ${wait.toLocaleDateString("en-IN", {
+            month: "long",
+            year: "numeric"
+          })}.`
+        )
+      );
     }
 
-    v.append(ul);
+    verdict.append(ul);
   } else if (transactions.length) {
-    v.append(h("p", "",
-      "Set this amount aside each month and you'll reach your goal on time."
-    ));
+    verdict.append(
+      h("p", "", "Set this amount aside each month and you'll reach your goal on time.")
+    );
   } else {
-    v.append(h("p", "",
-      "Add your income and expenses (or load demo data) so we can give real suggestions."
-    ));
+    verdict.append(
+      h("p", "", "Add income and expenses to receive useful suggestions.")
+    );
   }
 
-  box.append(v);
+  box.append(verdict);
 }
 
-// ---------- Demo data ----------
-$("demo").addEventListener("click", () => {
+// ======================================================
+// DEMO DATA
+// ======================================================
+
+on("demo", "click", () => {
   const rows = [
     ["income", "Salary", 65000, 1, "Monthly salary"],
     ["income", "Freelance", 8000, 12, "Side project"],
@@ -597,7 +823,7 @@ $("demo").addEventListener("click", () => {
     ["expense", "Entertainment", 1200, 18, "Movies"],
     ["expense", "Health", 1400, 20, "Pharmacy"],
     ["expense", "Miscellaneous", 4800, 10, "Gifts & random"],
-    ["expense", "Miscellaneous", 3100, 24, "Misc purchases"],
+    ["expense", "Miscellaneous", 3100, 24, "Misc purchases"]
   ];
 
   const now = new Date();
@@ -606,7 +832,7 @@ $("demo").addEventListener("click", () => {
     const d = new Date(now.getFullYear(), now.getMonth() - m, 1);
 
     rows.forEach(([type, category, amt, day, note]) => {
-      const jitter = 1 + ((m * 7 + day) % 5 - 2) / 20;
+      const jitter = 1 + (((m * 7 + day) % 5 - 2) / 20);
 
       transactions.push({
         id: makeUUID(),
@@ -615,37 +841,172 @@ $("demo").addEventListener("click", () => {
         note,
         amount: Math.round(amt * jitter) * 100,
         date:
-          `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`,
+          `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(day).padStart(2, "0")}`
       });
     });
   }
 
   save();
   render();
+
+  toast("Demo transactions added.");
 });
 
-// ---------- Little Wins & Goal Jars ----------
-function dayStr(d) {
-  return d.toLocaleDateString("en-CA");
+// ======================================================
+// SAVINGS JARS
+// ======================================================
+
+function renderJars() {
+  const box = $("jars");
+  if (!box) return;
+
+  box.innerHTML = "";
+
+  if (!jars.length) {
+    box.append(
+      h("p", "empty",
+        "No jars yet. Create one for something you're saving towards.")
+    );
+    return;
+  }
+
+  jars.forEach((jar) => {
+    const target = Number(jar.target) || 0;
+    const saved = Number(jar.saved) || 0;
+
+    const pct = target > 0
+      ? Math.min(100, Math.round((saved / target) * 100))
+      : 0;
+
+    const fill = h("div", "fill");
+    fill.style.height = pct + "%";
+
+    const glass = h(
+      "div",
+      "glass",
+      fill,
+      h("span", "pct", pct + "%")
+    );
+
+    const amount = h("input");
+    amount.type = "number";
+    amount.min = "0.01";
+    amount.step = "0.01";
+    amount.placeholder = "₹ add";
+    amount.setAttribute("aria-label", "Amount to add to " + jar.name);
+
+    const add = h("button", "", "Add");
+    add.type = "button";
+
+    add.addEventListener("click", () => {
+      const value = Number(amount.value);
+      const paise = Math.round(value * 100);
+
+      if (!Number.isFinite(value) || paise <= 0) {
+        toast("Enter a valid amount.");
+        return;
+      }
+
+      jar.saved = (Number(jar.saved) || 0) + paise;
+
+      saveJars();
+      renderJars();
+      renderWins();
+
+      toast("Savings updated.");
+    });
+
+    const del = h("button", "delete", "✕");
+    del.type = "button";
+    del.setAttribute("aria-label", "Delete " + jar.name);
+
+    del.addEventListener("click", async () => {
+      if (!confirm(`Delete the "${jar.name}" jar?`)) return;
+
+      const deletedId = jar.id;
+
+      jars = jars.filter((x) => x.id !== deletedId);
+
+      saveJars();
+      render();
+
+      if (currentUser && AUTH && isUUID(deletedId)) {
+        const { error } = await AUTH
+          .from("savings_jars")
+          .delete()
+          .eq("id", deletedId)
+          .eq("user_id", currentUser.id);
+
+        if (error) {
+          console.error("Cloud jar deletion failed:", error);
+          toast("Jar deleted locally. Cloud deletion needs attention.");
+        }
+      }
+    });
+
+    box.append(
+      h(
+        "div",
+        "jar-card",
+        glass,
+        h(
+          "div",
+          "jar-info",
+          h("strong", "", jar.name),
+          h(
+            "small",
+            "",
+            `${money(saved)} of ${money(target)}` +
+            (pct >= 100 ? " · Full! 🎉" : "")
+          ),
+          h("div", "jar-add", amount, add)
+        ),
+        del
+      )
+    );
+  });
 }
 
-function toast(msg) {
-  const t = $("toast");
-  t.textContent = msg;
-  t.classList.add("show");
+on("jar-form", "submit", (event) => {
+  event.preventDefault();
 
-  clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove("show"), 3500);
-}
+  const target = Number($("jar-target")?.value);
+  const name = $("jar-name")?.value.trim();
 
-// No-spend streak.
+  if (!Number.isFinite(target) || target <= 0 || !name) {
+    toast("Please enter a valid jar name and target.");
+    return;
+  }
+
+  jars.push({
+    id: makeUUID(),
+    name,
+    target: Math.round(target * 100),
+    saved: 0
+  });
+
+  saveJars();
+  event.target.reset();
+  render();
+
+  toast("Savings jar created.");
+});
+
+// ======================================================
+// LITTLE WINS
+// ======================================================
+
 function streaks() {
-  const first = transactions.map((t) => t.date).sort()[0];
+  const first = transactions
+    .map((t) => t.date)
+    .sort()[0];
 
   if (!first) return { current: 0, best: 0 };
 
   const spent = new Set(
-    transactions.filter((t) => t.type === "expense").map((t) => t.date)
+    transactions
+      .filter((t) => t.type === "expense")
+      .map((t) => t.date)
   );
 
   const end = new Date();
@@ -670,21 +1031,24 @@ function streaks() {
   return { current: run, best };
 }
 
-// Best monthly savings rate.
 function bestSaveRate() {
-  const m = {};
+  const months = {};
 
   transactions.forEach((t) => {
-    const k = t.date.slice(0, 7);
-    m[k] = m[k] || { inc: 0, out: 0 };
+    const key = t.date.slice(0, 7);
 
-    if (t.type === "income") m[k].inc += t.amount;
-    else m[k].out += t.amount;
+    months[key] = months[key] || { inc: 0, out: 0 };
+
+    if (t.type === "income") {
+      months[key].inc += Number(t.amount) || 0;
+    } else {
+      months[key].out += Number(t.amount) || 0;
+    }
   });
 
   return Math.max(
     0,
-    ...Object.values(m)
+    ...Object.values(months)
       .filter((x) => x.inc > 0)
       .map((x) => ((x.inc - x.out) / x.inc) * 100)
   );
@@ -693,44 +1057,106 @@ function bestSaveRate() {
 function renderWins() {
   const { current, best } = streaks();
 
-  $("streak-num").textContent = current;
-  $("streak-msg").textContent = !transactions.length
-    ? "Add your first entry to start your streak."
-    : current === 0
-      ? "Fresh start 🌱 Today is a new day."
-      : `Nice! Your best so far is ${best} days.`;
+  if ($("streak-num")) $("streak-num").textContent = current;
+
+  if ($("streak-msg")) {
+    $("streak-msg").textContent =
+      !transactions.length
+        ? "Add your first entry to start your streak."
+        : current === 0
+          ? "Fresh start 🌱 Today is a new day."
+          : `Nice! Your best so far is ${best} days.`;
+  }
 
   const loggedDays = new Set(transactions.map((t) => t.date)).size;
   const rate = bestSaveRate();
 
   const BADGES = [
-    { id: "first", icon: "🌱", name: "First entry", hint: "Log any transaction", done: transactions.length >= 1 },
-    { id: "log7", icon: "📅", name: "7 days logged", hint: "Track 7 different days", done: loggedDays >= 7 },
-    { id: "ns3", icon: "🧘", name: "Calm 3 days", hint: "3 no-spend days in a row", done: best >= 3 },
-    { id: "ns7", icon: "🔥", name: "One-week calm", hint: "7 no-spend days in a row", done: best >= 7 },
-    { id: "sv20", icon: "💰", name: "Saver", hint: "Save 20% in a month", done: rate >= 20 },
-    { id: "sv50", icon: "🏅", name: "Super saver", hint: "Save 50% in a month", done: rate >= 50 },
-    { id: "jar1", icon: "🫙", name: "Jar started", hint: "Create a goal jar", done: jars.length >= 1 },
-    { id: "jarf", icon: "🎉", name: "Jar filled", hint: "Fill a jar to its target", done: jars.some((j) => j.saved >= j.target) },
+    {
+      id: "first",
+      icon: "🌱",
+      name: "First entry",
+      hint: "Log any transaction",
+      done: transactions.length >= 1
+    },
+    {
+      id: "log7",
+      icon: "📅",
+      name: "7 days logged",
+      hint: "Track 7 different days",
+      done: loggedDays >= 7
+    },
+    {
+      id: "ns3",
+      icon: "🧘",
+      name: "Calm 3 days",
+      hint: "3 no-spend days in a row",
+      done: best >= 3
+    },
+    {
+      id: "ns7",
+      icon: "🔥",
+      name: "One-week calm",
+      hint: "7 no-spend days in a row",
+      done: best >= 7
+    },
+    {
+      id: "sv20",
+      icon: "💰",
+      name: "Saver",
+      hint: "Save 20% in a month",
+      done: rate >= 20
+    },
+    {
+      id: "sv50",
+      icon: "🏅",
+      name: "Super saver",
+      hint: "Save 50% in a month",
+      done: rate >= 50
+    },
+    {
+      id: "jar1",
+      icon: "🫙",
+      name: "Jar started",
+      hint: "Create a goal jar",
+      done: jars.length >= 1
+    },
+    {
+      id: "jarf",
+      icon: "🎉",
+      name: "Jar filled",
+      hint: "Fill a jar to its target",
+      done: jars.some((j) => j.saved >= j.target)
+    }
   ];
 
   const box = $("badges");
+  if (!box) return;
+
   box.innerHTML = "";
 
-  BADGES.forEach((b) =>
-    box.append(h("div", "badge" + (b.done ? " earned" : ""),
-      h("b", "", b.icon),
-      h("span", "", b.name),
-      h("small", "", b.hint)
-    ))
-  );
+  BADGES.forEach((badge) => {
+    box.append(
+      h(
+        "div",
+        "badge" + (badge.done ? " earned" : ""),
+        h("b", "", badge.icon),
+        h("span", "", badge.name),
+        h("small", "", badge.hint)
+      )
+    );
+  });
 
-  if (!$("s-wins").hidden) {
-    const seen = JSON.parse(localStorage.getItem(WINS_KEY) || "[]");
-    const fresh = BADGES.filter((b) => b.done && !seen.includes(b.id));
+  if ($("s-wins") && !$("s-wins").hidden) {
+    const seen = readJSON(WINS_KEY, []);
+
+    const fresh = BADGES.filter(
+      (b) => b.done && !seen.includes(b.id)
+    );
 
     if (fresh.length) {
       toast("🎉 New win: " + fresh.map((b) => b.name).join(", "));
+
       localStorage.setItem(
         WINS_KEY,
         JSON.stringify([...seen, ...fresh.map((b) => b.id)])
@@ -739,113 +1165,9 @@ function renderWins() {
   }
 }
 
-function renderJars() {
-  const box = $("jars");
-  box.innerHTML = "";
-
-  if (!jars.length) {
-    box.append(h("p", "empty",
-      "No jars yet. Create one for something you're saving towards."
-    ));
-    return;
-  }
-
-  jars.forEach((j) => {
-    const pct = Math.min(100, Math.round((j.saved / j.target) * 100));
-
-    const fill = h("div", "fill");
-    fill.style.height = pct + "%";
-
-    const glass = h("div", "glass",
-      fill,
-      h("span", "pct", pct + "%")
-    );
-
-    const amt = h("input");
-    amt.type = "number";
-    amt.min = "0.01";
-    amt.step = "0.01";
-    amt.placeholder = "₹ add";
-    amt.setAttribute("aria-label", "Amount to add to " + j.name);
-
-    const add = h("button", "", "Add");
-    add.type = "button";
-
-    add.addEventListener("click", () => {
-      const value = Number(amt.value);
-      const v = Math.round(value * 100);
-
-      if (!Number.isFinite(value) || !v || v <= 0) return;
-
-      j.saved += v;
-      saveJars();
-      renderJars();
-      renderWins();
-    });
-
-    const del = h("button", "delete", "✕");
-    del.type = "button";
-    del.setAttribute("aria-label", "Delete " + j.name);
-
-    del.addEventListener("click", () => {
-      if (!confirm(`Delete the "${j.name}" jar?`)) return;
-
-      const deletedId = j.id;
-      jars = jars.filter((x) => x.id !== deletedId);
-
-      saveJars();
-      render();
-
-      if (currentUser && AUTH && isUUID(deletedId)) {
-        AUTH.from("savings_jars")
-          .delete()
-          .eq("id", deletedId)
-          .eq("user_id", currentUser.id)
-          .then(({ error }) => {
-            if (error) console.error("Cloud jar deletion failed:", error);
-          });
-      }
-    });
-
-    box.append(h("div", "jar-card",
-      glass,
-      h("div", "jar-info",
-        h("strong", "", j.name),
-        h("small", "",
-          `${money(j.saved)} of ${money(j.target)}` +
-          (pct >= 100 ? " · Full! 🎉" : "")
-        ),
-        h("div", "jar-add", amt, add)
-      ),
-      del
-    ));
-  });
-}
-
-$("jar-form").addEventListener("submit", (e) => {
-  e.preventDefault();
-
-  const target = Number($("jar-target").value);
-
-  if (!Number.isFinite(target) || target <= 0) {
-    toast("Please enter a valid jar target.");
-    return;
-  }
-
-  jars.push({
-    id: makeUUID(),
-    name: $("jar-name").value.trim(),
-    target: Math.round(target * 100),
-    saved: 0,
-  });
-
-  saveJars();
-  e.target.reset();
-  render();
-});
-
-// ---------- Run / Render ----------
-$("filter-month").addEventListener("change", render);
+// ======================================================
+// NAVIGATION AND RENDERING
+// ======================================================
 
 function render() {
   const list = filtered();
@@ -860,47 +1182,66 @@ function render() {
   renderJars();
 }
 
-fillCategories();
-$("date").value = today();
-render();
-
-// ---------- Screens, greeting & tips ----------
 function go(name) {
-  document.querySelectorAll(".screen").forEach((s) => {
-    s.hidden = s.id !== "s-" + name;
+  document.querySelectorAll(".screen").forEach((screen) => {
+    screen.hidden = screen.id !== "s-" + name;
   });
 
-  document.querySelectorAll(".nav button").forEach((b) => {
-    b.classList.toggle("on", b.dataset.go === name);
+  document.querySelectorAll(".nav button").forEach((button) => {
+    button.classList.toggle("on", button.dataset.go === name);
   });
 
   window.scrollTo(0, 0);
   render();
 }
 
-document.querySelectorAll("[data-go]").forEach((b) =>
-  b.addEventListener("click", () => go(b.dataset.go))
-);
+document.querySelectorAll("[data-go]").forEach((button) => {
+  button.addEventListener("click", () => go(button.dataset.go));
+});
 
+on("filter-month", "change", render);
+
+// Greeting and tip
 const hour = new Date().getHours();
 
-$("greet").textContent =
-  (hour < 12 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening") +
-  " 👋";
+if ($("greet")) {
+  $("greet").textContent =
+    (hour < 12
+      ? "Good morning"
+      : hour < 17
+        ? "Good afternoon"
+        : "Good evening") + " 👋";
+}
 
 const TIPS = [
   "Small savings add up. Even ₹100 a day is ₹36,500 a year.",
   "Track it, don't judge it. Knowing where money goes is the first win.",
   "Pay yourself first: move your savings out the day your income arrives.",
-  "Wait 24 hours before any unplanned big purchase.",
+  "Wait 24 hours before any unplanned big purchase."
 ];
 
-$("tip").textContent = TIPS[new Date().getDate() % TIPS.length];
+if ($("tip")) {
+  $("tip").textContent = TIPS[new Date().getDate() % TIPS.length];
+}
 
-// ---------- Tree pattern lock ----------
+fillCategories();
+
+if ($("date")) $("date").value = today();
+
+// ======================================================
+// PATTERN LOCK
+// ======================================================
+
 const NODES = [
-  [150, 305], [150, 235], [88, 175], [212, 175],
-  [150, 120], [48, 108], [252, 108], [100, 48], [200, 48]
+  [150, 305],
+  [150, 235],
+  [88, 175],
+  [212, 175],
+  [150, 120],
+  [48, 108],
+  [252, 108],
+  [100, 48],
+  [200, 48]
 ];
 
 const BRANCHES = [
@@ -908,41 +1249,65 @@ const BRANCHES = [
   [2, 5], [3, 6], [2, 7], [3, 8]
 ];
 
-const LOCK_KEY = "valorlyPattern";
 const lockEl = $("lock");
 const tree = $("tree");
 const NS = "http://www.w3.org/2000/svg";
 
-const svgEl = (tag, attrs) => {
-  const e = document.createElementNS(NS, tag);
-  Object.entries(attrs).forEach(([k, v]) => e.setAttribute(k, v));
-  return e;
-};
+function svgEl(tag, attrs) {
+  const element = document.createElementNS(NS, tag);
 
-BRANCHES.forEach(([a, b]) =>
-  tree.append(svgEl("line", {
-    class: "branch",
-    x1: NODES[a][0],
-    y1: NODES[a][1],
-    x2: NODES[b][0],
-    y2: NODES[b][1]
-  }))
-);
+  Object.entries(attrs).forEach(([key, value]) => {
+    element.setAttribute(key, value);
+  });
 
-const trace = svgEl("polyline", { id: "trace", points: "" });
-tree.append(trace);
+  return element;
+}
 
-const dots = NODES.map(([x, y]) => {
-  const g = svgEl("g", { class: "node" });
+let trace = null;
+let dots = [];
 
-  g.append(
-    svgEl("circle", { class: "ring", cx: x, cy: y, r: 17 }),
-    svgEl("circle", { class: "dot", cx: x, cy: y, r: 6 })
-  );
+if (tree) {
+  BRANCHES.forEach(([a, b]) => {
+    tree.append(
+      svgEl("line", {
+        class: "branch",
+        x1: NODES[a][0],
+        y1: NODES[a][1],
+        x2: NODES[b][0],
+        y2: NODES[b][1]
+      })
+    );
+  });
 
-  tree.append(g);
-  return g;
-});
+  trace = svgEl("polyline", {
+    id: "trace",
+    points: ""
+  });
+
+  tree.append(trace);
+
+  dots = NODES.map(([x, y]) => {
+    const group = svgEl("g", { class: "node" });
+
+    group.append(
+      svgEl("circle", {
+        class: "ring",
+        cx: x,
+        cy: y,
+        r: 17
+      }),
+      svgEl("circle", {
+        class: "dot",
+        cx: x,
+        cy: y,
+        r: 6
+      })
+    );
+
+    tree.append(group);
+    return group;
+  });
+}
 
 let drawing = false;
 let seq = [];
@@ -950,56 +1315,65 @@ let pending = null;
 let mode = "unlock";
 let busy = false;
 
-async function hashSeq(s) {
+async function hashSeq(sequence) {
   try {
-    const b = await crypto.subtle.digest(
+    if (!crypto.subtle) throw new Error("Secure hashing unavailable");
+
+    const buffer = await crypto.subtle.digest(
       "SHA-256",
-      new TextEncoder().encode("valorly:" + s)
+      new TextEncoder().encode("valorly:" + sequence)
     );
 
-    return [...new Uint8Array(b)]
+    return [...new Uint8Array(buffer)]
       .map((x) => x.toString(16).padStart(2, "0"))
       .join("");
   } catch {
-    return "v" + btoa("valorly:" + s);
+    return "v" + btoa("valorly:" + sequence);
   }
 }
 
-function point(e) {
-  const r = tree.getBoundingClientRect();
+function point(event) {
+  if (!tree) return [0, 0];
+
+  const rect = tree.getBoundingClientRect();
 
   return [
-    ((e.clientX - r.left) * 300) / r.width,
-    ((e.clientY - r.top) * 340) / r.height
+    ((event.clientX - rect.left) * 300) / rect.width,
+    ((event.clientY - rect.top) * 340) / rect.height
   ];
 }
 
 function clearTree() {
   seq = [];
-  trace.setAttribute("points", "");
-  dots.forEach((d) => d.classList.remove("on", "ok"));
+
+  if (trace) trace.setAttribute("points", "");
+
+  dots.forEach((dot) => dot.classList.remove("on", "ok"));
 }
 
-function say(text) {
-  $("lock-msg").textContent = text;
+function say(message) {
+  if ($("lock-msg")) $("lock-msg").textContent = message;
 }
 
-function fail(text) {
+function fail(message) {
   busy = true;
-  say(text);
-  tree.classList.add("shake");
+  say(message);
+
+  if (tree) tree.classList.add("shake");
 
   setTimeout(() => {
-    tree.classList.remove("shake");
+    if (tree) tree.classList.remove("shake");
     clearTree();
     busy = false;
   }, 700);
 }
 
 function unlockApp() {
-  dots.forEach((d) => d.classList.add("ok"));
+  dots.forEach((dot) => dot.classList.add("ok"));
 
   setTimeout(() => {
+    if (!lockEl || !$("main-app")) return;
+
     lockEl.classList.add("open");
 
     setTimeout(() => {
@@ -1011,45 +1385,58 @@ function unlockApp() {
 }
 
 function openLock() {
+  if (!lockEl || !$("main-app")) {
+    showAuthScreen();
+    return;
+  }
+
   const saved = localStorage.getItem(LOCK_KEY);
 
   mode = saved ? "unlock" : "set";
   pending = null;
+
   clearTree();
 
-  $("lock-title").textContent = saved
-    ? "Welcome back"
-    : "Plant your secret";
+  if ($("lock-title")) {
+    $("lock-title").textContent =
+      saved ? "Welcome back" : "Plant your secret";
+  }
 
-  say(saved
-    ? "Grow your branch to unlock Valorly."
-    : "Connect at least 4 points to grow your branch path."
+  say(
+    saved
+      ? "Grow your branch to unlock Valorly."
+      : "Connect at least 4 points to grow your branch path."
   );
 
-  $("skip").hidden = !!saved;
-  $("reset-lock").hidden = !saved;
+  if ($("skip")) $("skip").hidden = !!saved;
+  if ($("reset-lock")) $("reset-lock").hidden = !saved;
 
   $("main-app").hidden = true;
   lockEl.hidden = false;
 
-  requestAnimationFrame(() => lockEl.classList.remove("open"));
+  requestAnimationFrame(() => {
+    lockEl.classList.remove("open");
+  });
 }
 
-function move(e) {
-  if (!drawing) return;
+function move(event) {
+  if (!drawing || !tree || !trace) return;
 
-  const [x, y] = point(e);
+  const [x, y] = point(event);
 
-  NODES.forEach(([nx, ny], i) => {
-    if (!seq.includes(i) && Math.hypot(nx - x, ny - y) < 26) {
-      seq.push(i);
-      dots[i].classList.add("on");
+  NODES.forEach(([nx, ny], index) => {
+    if (!seq.includes(index) && Math.hypot(nx - x, ny - y) < 26) {
+      seq.push(index);
+      dots[index]?.classList.add("on");
     }
   });
 
   trace.setAttribute(
     "points",
-    [...seq.map((i) => NODES[i].join(",")), x + "," + y].join(" ")
+    [
+      ...seq.map((index) => NODES[index].join(",")),
+      x + "," + y
+    ].join(" ")
   );
 }
 
@@ -1057,12 +1444,18 @@ async function endDraw() {
   if (!drawing) return;
 
   drawing = false;
-  trace.setAttribute(
-    "points",
-    seq.map((i) => NODES[i].join(",")).join(" ")
-  );
 
-  if (seq.length < 4) return fail("Connect at least 4 points.");
+  if (trace) {
+    trace.setAttribute(
+      "points",
+      seq.map((index) => NODES[index].join(",")).join(" ")
+    );
+  }
+
+  if (seq.length < 4) {
+    fail("Connect at least 4 points.");
+    return;
+  }
 
   const hash = await hashSeq(seq.join("-"));
 
@@ -1070,6 +1463,7 @@ async function endDraw() {
     if (!pending) {
       pending = hash;
       busy = true;
+
       say("Nice. Draw it once more to confirm.");
 
       setTimeout(() => {
@@ -1092,118 +1486,121 @@ async function endDraw() {
   }
 }
 
-tree.addEventListener("pointerdown", (e) => {
-  if (busy) return;
+if (tree) {
+  tree.addEventListener("pointerdown", (event) => {
+    if (busy) return;
 
-  drawing = true;
-  clearTree();
-  tree.setPointerCapture(e.pointerId);
-  move(e);
-});
+    drawing = true;
+    clearTree();
 
-tree.addEventListener("pointermove", move);
-tree.addEventListener("pointerup", endDraw);
-tree.addEventListener("pointercancel", endDraw);
+    tree.setPointerCapture(event.pointerId);
+    move(event);
+  });
 
-$("skip").addEventListener("click", unlockApp);
-$("relock").addEventListener("click", openLock);
+  tree.addEventListener("pointermove", move);
+  tree.addEventListener("pointerup", endDraw);
+  tree.addEventListener("pointercancel", endDraw);
+}
 
-// Reset ONLY the pattern. Financial records are not removed.
-$("reset-lock").addEventListener("click", () => {
-  if (confirm("This resets your pattern lock. Your financial data and account will remain safe. Continue?")) {
+on("skip", "click", unlockApp);
+on("relock", "click", openLock);
+
+on("reset-lock", "click", () => {
+  if (
+    confirm(
+      "This resets your pattern lock. Your financial data and account will remain safe. Continue?"
+    )
+  ) {
     localStorage.removeItem(LOCK_KEY);
     location.reload();
   }
 });
 
 // ======================================================
-// SUPABASE AUTHENTICATION + CLOUD STORAGE
+// AUTHENTICATION UI
 // ======================================================
 
-// ---------- Authentication screen ----------
 function setAuthMessage(message, isError = false) {
-  const el = $("auth-message");
-  if (!el) return;
+  const element = $("auth-message");
+  if (!element) return;
 
-  el.textContent = message;
-  el.style.color = isError ? "#ffb4a9" : "#C0D5D6";
+  element.textContent = message;
+  element.style.color = isError ? "#ffb4a9" : "#C0D5D6";
 }
 
 function setAuthMode(modeName) {
   authMode = modeName;
 
-  $("show-login").classList.toggle("active", authMode === "login");
-  $("show-signup").classList.toggle("active", authMode === "signup");
+  if ($("auth-toggle")) {
+    $("auth-toggle").textContent =
+      authMode === "login"
+        ? "Create an account"
+        : "Already have an account? Log in";
+  }
 
-  $("auth-submit").textContent =
-    authMode === "login" ? "Log in" : "Create account";
+  if ($("auth-submit")) {
+    $("auth-submit").textContent =
+      authMode === "login" ? "Log in" : "Create account";
+  }
 
-  $("auth-password").autocomplete =
-    authMode === "login" ? "current-password" : "new-password";
+  if ($("auth-password")) {
+    $("auth-password").autocomplete =
+      authMode === "login" ? "current-password" : "new-password";
+  }
 
   setAuthMessage("");
 }
 
 function showAuthScreen() {
-  $("auth-screen").hidden = false;
-  $("main-app").hidden = true;
-  $("lock").hidden = true;
+  if ($("auth-screen")) $("auth-screen").hidden = false;
+  if ($("main-app")) $("main-app").hidden = true;
+  if ($("lock")) $("lock").hidden = true;
 }
 
 function showGuestApp() {
   currentUser = null;
   localStorage.removeItem(ACTIVE_USER_KEY);
 
-  $("auth-screen").hidden = true;
-  $("account-status").textContent = "Guest mode";
-  $("account-login").hidden = false;
-  $("account-logout").hidden = true;
-
-  $("app-footer").textContent =
-    "Your data stays in this browser on this device. 💛";
+  if ($("auth-screen")) $("auth-screen").hidden = true;
+  if ($("account-status")) $("account-status").textContent = "Guest mode";
 
   openLock();
 }
 
-// ---------- Guest backup ----------
+// ======================================================
+// GUEST BACKUP
+// ======================================================
+
 function saveGuestBackup() {
   const backup = {
-    transactions: JSON.parse(localStorage.getItem("transactions") || "[]"),
-    goal: JSON.parse(localStorage.getItem("goal") || "null"),
-    jars: JSON.parse(localStorage.getItem(JARS_KEY) || "[]"),
-    winsEarned: JSON.parse(localStorage.getItem(WINS_KEY) || "[]")
+    transactions: readJSON("transactions", []),
+    goal: readJSON("goal", null),
+    jars: readJSON(JARS_KEY, []),
+    winsEarned: readJSON(WINS_KEY, [])
   };
 
   localStorage.setItem(GUEST_BACKUP_KEY, JSON.stringify(backup));
 }
 
 function restoreGuestBackup() {
-  const raw = localStorage.getItem(GUEST_BACKUP_KEY);
+  const backup = readJSON(GUEST_BACKUP_KEY, null);
 
-  if (raw) {
-    try {
-      const backup = JSON.parse(raw);
+  if (backup) {
+    transactions = Array.isArray(backup.transactions)
+      ? backup.transactions
+      : [];
 
-      transactions = Array.isArray(backup.transactions)
-        ? backup.transactions : [];
+    jars = Array.isArray(backup.jars) ? backup.jars : [];
+    goal = backup.goal || null;
 
-      jars = Array.isArray(backup.jars) ? backup.jars : [];
-      goal = backup.goal || null;
-
-      localStorage.setItem("transactions", JSON.stringify(transactions));
-      localStorage.setItem(JARS_KEY, JSON.stringify(jars));
-      localStorage.setItem("goal", JSON.stringify(goal));
-
-      localStorage.setItem(
-        WINS_KEY,
-        JSON.stringify(backup.winsEarned || [])
-      );
-    } catch (error) {
-      console.error("Could not restore guest backup:", error);
-      toast("Guest backup could not be read.");
-    }
+    localStorage.setItem("transactions", JSON.stringify(transactions));
+    localStorage.setItem(JARS_KEY, JSON.stringify(jars));
+    localStorage.setItem("goal", JSON.stringify(goal));
+    localStorage.setItem(
+      WINS_KEY,
+      JSON.stringify(backup.winsEarned || [])
+    );
   } else {
-    // Do not leave the previous account's data visible.
     transactions = [];
     jars = [];
     goal = null;
@@ -1215,10 +1612,14 @@ function restoreGuestBackup() {
   }
 
   localStorage.removeItem(ACTIVE_USER_KEY);
+  normalizeIds();
   render();
 }
 
-// ---------- Cloud sync ----------
+// ======================================================
+// CLOUD SYNCHRONIZATION
+// ======================================================
+
 function scheduleCloudSync() {
   if (!currentUser || !AUTH) return;
 
@@ -1233,7 +1634,12 @@ function scheduleCloudSync() {
 }
 
 async function syncCloudData() {
-  if (!currentUser || !AUTH || syncing) return;
+  if (!currentUser || !AUTH) return;
+
+  if (syncing) {
+    syncAgain = true;
+    return;
+  }
 
   syncing = true;
 
@@ -1260,7 +1666,6 @@ async function syncCloudData() {
       saved_paise: Math.round(Number(j.saved))
     }));
 
-    // Upsert existing IDs instead of deleting all cloud records.
     if (txRows.length) {
       const { error } = await AUTH
         .from("transactions")
@@ -1277,16 +1682,25 @@ async function syncCloudData() {
       if (error) throw error;
     }
 
-    // The database permits one purchase plan per user.
     if (goal) {
       const { error } = await AUTH
         .from("purchase_plans")
-        .upsert({
-          user_id: uid,
-          name: goal.name,
-          cost_paise: Math.round(Number(goal.cost)),
-          target_date: goal.date
-        }, { onConflict: "user_id" });
+        .upsert(
+          {
+            user_id: uid,
+            name: goal.name,
+            cost_paise: Math.round(Number(goal.cost)),
+            target_date: goal.date
+          },
+          { onConflict: "user_id" }
+        );
+
+      if (error) throw error;
+    } else {
+      const { error } = await AUTH
+        .from("purchase_plans")
+        .delete()
+        .eq("user_id", uid);
 
       if (error) throw error;
     }
@@ -1294,24 +1708,35 @@ async function syncCloudData() {
     console.log("Valorly: Cloud sync successful.");
   } finally {
     syncing = false;
+
+    if (syncAgain) {
+      syncAgain = false;
+      scheduleCloudSync();
+    }
   }
 }
 
-// ---------- Load account data ----------
+// ======================================================
+// LOAD CLOUD DATA
+// ======================================================
+
 async function loadCloudData(user) {
   const uid = user.id;
 
   const [txResult, jarResult, goalResult] = await Promise.all([
-    AUTH.from("transactions")
+    AUTH
+      .from("transactions")
       .select("*")
       .eq("user_id", uid)
       .order("transaction_date", { ascending: false }),
 
-    AUTH.from("savings_jars")
+    AUTH
+      .from("savings_jars")
       .select("*")
       .eq("user_id", uid),
 
-    AUTH.from("purchase_plans")
+    AUTH
+      .from("purchase_plans")
       .select("*")
       .eq("user_id", uid)
       .maybeSingle()
@@ -1330,16 +1755,7 @@ async function loadCloudData(user) {
     cloudJars.length > 0 ||
     !!cloudGoal;
 
-  const guestRaw = localStorage.getItem(GUEST_BACKUP_KEY);
-  let guest = null;
-
-  if (guestRaw) {
-    try {
-      guest = JSON.parse(guestRaw);
-    } catch {
-      guest = null;
-    }
-  }
+  const guest = readJSON(GUEST_BACKUP_KEY, null);
 
   const guestHasData = !!guest && (
     (guest.transactions || []).length > 0 ||
@@ -1364,36 +1780,46 @@ async function loadCloudData(user) {
       saved: Number(j.saved_paise)
     }));
 
-    goal = cloudGoal ? {
-      name: cloudGoal.name,
-      cost: Number(cloudGoal.cost_paise),
-      date: cloudGoal.target_date
-    } : null;
+    goal = cloudGoal
+      ? {
+          name: cloudGoal.name,
+          cost: Number(cloudGoal.cost_paise),
+          date: cloudGoal.target_date
+        }
+      : null;
 
-    // Offer to merge guest data without overwriting existing account records.
-    if (guestHasData && confirm(
-      "You have data saved in Guest Mode. Would you like to merge your guest transactions and savings jars into this account? Your existing account records will be kept."
-    )) {
+    if (
+      guestHasData &&
+      confirm(
+        "You have data saved in Guest Mode. Would you like to merge your guest transactions and savings jars into this account? Your existing account records will be kept."
+      )
+    ) {
       const existingTxIds = new Set(transactions.map((t) => t.id));
       const existingJarIds = new Set(jars.map((j) => j.id));
 
       (guest.transactions || []).forEach((t) => {
         if (!isUUID(t.id)) t.id = makeUUID();
-        if (!existingTxIds.has(t.id)) transactions.push(t);
+
+        if (!existingTxIds.has(t.id)) {
+          transactions.push(t);
+          existingTxIds.add(t.id);
+        }
       });
 
       (guest.jars || []).forEach((j) => {
         if (!isUUID(j.id)) j.id = makeUUID();
-        if (!existingJarIds.has(j.id)) jars.push(j);
+
+        if (!existingJarIds.has(j.id)) {
+          jars.push(j);
+          existingJarIds.add(j.id);
+        }
       });
 
-      // Keep the account's existing purchase plan if it already has one.
       if (!goal && guest.goal) goal = guest.goal;
 
       await syncCloudData();
     }
   } else if (guestHasData) {
-    // The account is empty: migrate the guest data into it.
     transactions = guest.transactions || [];
     jars = guest.jars || [];
     goal = guest.goal || null;
@@ -1409,20 +1835,20 @@ async function loadCloudData(user) {
   localStorage.setItem("transactions", JSON.stringify(transactions));
   localStorage.setItem(JARS_KEY, JSON.stringify(jars));
   localStorage.setItem("goal", JSON.stringify(goal));
-
   localStorage.setItem(ACTIVE_USER_KEY, uid);
 
   render();
 }
 
-// ---------- Activate account ----------
-async function activateAccount(user) {
+// ======================================================
+// ACTIVATE ACCOUNT
+// ======================================================
+
+async function activateAccount(user, fromLogin = false) {
   if (!AUTH || !user) return;
 
-  const previousUid = localStorage.getItem(ACTIVE_USER_KEY);
-
-  // Preserve guest data before the first account login.
-  if (!previousUid && !localStorage.getItem(GUEST_BACKUP_KEY)) {
+  // Save current guest data before switching to an account.
+  if (fromLogin && !currentUser) {
     saveGuestBackup();
   }
 
@@ -1431,19 +1857,18 @@ async function activateAccount(user) {
   try {
     await loadCloudData(user);
 
-    $("auth-screen").hidden = true;
-    $("account-status").textContent = user.email || "Signed in";
-    $("account-login").hidden = true;
-    $("account-logout").hidden = false;
+    if ($("auth-screen")) $("auth-screen").hidden = true;
 
-    $("app-footer").textContent =
-      "Your account data syncs with Valorly cloud storage. 💛";
+    if ($("account-status")) {
+      $("account-status").textContent = user.email || "Signed in";
+    }
 
     openLock();
   } catch (error) {
     console.error("Valorly account loading failed:", error);
 
     currentUser = null;
+
     setAuthMessage(
       "Could not load your account data. Please check your connection and try again.",
       true
@@ -1453,11 +1878,17 @@ async function activateAccount(user) {
   }
 }
 
-// ---------- Login and signup buttons ----------
-$("show-login").addEventListener("click", () => setAuthMode("login"));
-$("show-signup").addEventListener("click", () => setAuthMode("signup"));
+// ======================================================
+// LOGIN / SIGNUP
+// ======================================================
 
-$("auth-form").addEventListener("submit", async (event) => {
+setAuthMode("login");
+
+on("auth-toggle", "click", () => {
+  setAuthMode(authMode === "login" ? "signup" : "login");
+});
+
+on("auth-form", "submit", async (event) => {
   event.preventDefault();
 
   if (!AUTH) {
@@ -1468,10 +1899,16 @@ $("auth-form").addEventListener("submit", async (event) => {
     return;
   }
 
-  const email = $("auth-email").value.trim();
-  const password = $("auth-password").value;
+  const email = $("auth-email")?.value.trim();
+  const password = $("auth-password")?.value;
 
-  $("auth-submit").disabled = true;
+  if (!email || !password) {
+    setAuthMessage("Please enter your email and password.", true);
+    return;
+  }
+
+  if ($("auth-submit")) $("auth-submit").disabled = true;
+
   setAuthMessage("Please wait...");
 
   try {
@@ -1488,7 +1925,7 @@ $("auth-form").addEventListener("submit", async (event) => {
       if (error) throw error;
 
       if (data.session && data.user) {
-        await activateAccount(data.user);
+        await activateAccount(data.user, true);
       } else {
         setAuthMessage(
           "Your account has been created. Please check your email and confirm your address before logging in."
@@ -1502,45 +1939,41 @@ $("auth-form").addEventListener("submit", async (event) => {
 
       if (error) throw error;
 
-      await activateAccount(data.user);
+      await activateAccount(data.user, true);
     }
   } catch (error) {
     console.error("Valorly authentication error:", error);
+
     setAuthMessage(
       error.message || "Something went wrong. Please try again.",
       true
     );
   } finally {
-    $("auth-submit").disabled = false;
+    if ($("auth-submit")) $("auth-submit").disabled = false;
   }
 });
 
-// ---------- Guest mode ----------
-$("guest-mode").addEventListener("click", () => {
-  if (currentUser) return;
+// ======================================================
+// GUEST MODE
+// ======================================================
 
+on("guest-mode", "click", () => {
+  if (currentUser) return;
   showGuestApp();
 });
 
-// ---------- Account panel ----------
-$("account-button").addEventListener("click", () => {
-  $("account-panel").hidden = !$("account-panel").hidden;
-});
+// ======================================================
+// SIGN OUT
+// ======================================================
 
-$("account-login").addEventListener("click", () => {
-  $("account-panel").hidden = true;
-  setAuthMode("login");
-  showAuthScreen();
-});
-
-$("account-logout").addEventListener("click", async () => {
+on("auth-signout", "click", async () => {
   if (!AUTH || !currentUser) return;
 
   if (!confirm("Log out of your Valorly account?")) return;
 
   try {
-    // Wait for pending writes before logging out.
     clearTimeout(syncTimer);
+
     await syncCloudData();
 
     const { error } = await AUTH.auth.signOut();
@@ -1549,25 +1982,30 @@ $("account-logout").addEventListener("click", async () => {
     currentUser = null;
 
     restoreGuestBackup();
-
-    $("account-panel").hidden = true;
-    setAuthMessage("You have logged out successfully.");
     showAuthScreen();
+
+    setAuthMessage("You have logged out successfully.");
   } catch (error) {
     console.error("Valorly logout error:", error);
     toast("Could not log out. Please try again.");
   }
 });
 
-// ---------- Initialize authentication ----------
+// ======================================================
+// AUTH INITIALIZATION
+// ======================================================
+
 async function initializeValorlyAuth() {
   if (!AUTH) {
     console.error("Valorly: Supabase client is missing.");
+
     showAuthScreen();
+
     setAuthMessage(
       "Supabase is not configured. Guest mode is available.",
       true
     );
+
     return;
   }
 
@@ -1577,12 +2015,11 @@ async function initializeValorlyAuth() {
     if (error) throw error;
 
     if (data.session) {
-      await activateAccount(data.session.user);
+      await activateAccount(data.session.user, false);
     } else {
       showAuthScreen();
     }
 
-    // Handle a session being ended in another tab.
     AUTH.auth.onAuthStateChange((event) => {
       if (event === "SIGNED_OUT") {
         currentUser = null;
@@ -1591,7 +2028,9 @@ async function initializeValorlyAuth() {
     });
   } catch (error) {
     console.error("Valorly session initialization failed:", error);
+
     showAuthScreen();
+
     setAuthMessage(
       "Unable to check your login session. Please refresh and try again.",
       true
@@ -1599,5 +2038,12 @@ async function initializeValorlyAuth() {
   }
 }
 
-// Start the app's authentication flow.
+// ======================================================
+// START VALORLY
+// ======================================================
+
+if ($("main-app")) $("main-app").hidden = true;
+if ($("lock")) $("lock").hidden = true;
+if ($("auth-screen")) $("auth-screen").hidden = false;
+
 initializeValorlyAuth();
