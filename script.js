@@ -277,6 +277,127 @@ $("demo").addEventListener("click", () => {
   render();
 });
 
+// ---------- Little Wins & Goal Jars ----------
+const WINS_KEY = "winsEarned", JARS_KEY = "jars";
+let jars = JSON.parse(localStorage.getItem(JARS_KEY) || "[]");
+const saveJars = () => localStorage.setItem(JARS_KEY, JSON.stringify(jars));
+const dayStr = (d) => d.toLocaleDateString("en-CA");
+
+let toastTimer;
+function toast(msg) {
+  const t = $("toast");
+  t.textContent = msg; t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => t.classList.remove("show"), 3500);
+}
+
+// current and best run of days with no expense (counted from your first entry)
+function streaks() {
+  const first = transactions.map((t) => t.date).sort()[0];
+  if (!first) return { current: 0, best: 0 };
+  const spent = new Set(transactions.filter((t) => t.type === "expense").map((t) => t.date));
+  const end = new Date(); end.setHours(0, 0, 0, 0);
+  let run = 0, best = 0;
+  for (const d = new Date(first + "T00:00:00"); d <= end; d.setDate(d.getDate() + 1)) {
+    if (spent.has(dayStr(d))) run = 0;
+    else { run++; best = Math.max(best, run); }
+  }
+  return { current: run, best };
+}
+
+// best savings rate (%) across any month
+function bestSaveRate() {
+  const m = {};
+  transactions.forEach((t) => {
+    const k = t.date.slice(0, 7);
+    m[k] = m[k] || { inc: 0, out: 0 };
+    if (t.type === "income") m[k].inc += t.amount; else m[k].out += t.amount;
+  });
+  return Math.max(0, ...Object.values(m).filter((x) => x.inc > 0).map((x) => ((x.inc - x.out) / x.inc) * 100));
+}
+
+function renderWins() {
+  const { current, best } = streaks();
+  $("streak-num").textContent = current;
+  $("streak-msg").textContent = !transactions.length
+    ? "Add your first entry to start your streak."
+    : current === 0 ? "Fresh start 🌱 Today is a new day." : `Nice! Your best so far is ${best} days.`;
+
+  const loggedDays = new Set(transactions.map((t) => t.date)).size;
+  const rate = bestSaveRate();
+  const BADGES = [
+    { id: "first", icon: "🌱", name: "First entry", hint: "Log any transaction", done: transactions.length >= 1 },
+    { id: "log7", icon: "📅", name: "7 days logged", hint: "Track 7 different days", done: loggedDays >= 7 },
+    { id: "ns3", icon: "🧘", name: "Calm 3 days", hint: "3 no-spend days in a row", done: best >= 3 },
+    { id: "ns7", icon: "🔥", name: "One-week calm", hint: "7 no-spend days in a row", done: best >= 7 },
+    { id: "sv20", icon: "💰", name: "Saver", hint: "Save 20% in a month", done: rate >= 20 },
+    { id: "sv50", icon: "🏅", name: "Super saver", hint: "Save 50% in a month", done: rate >= 50 },
+    { id: "jar1", icon: "🫙", name: "Jar started", hint: "Create a goal jar", done: jars.length >= 1 },
+    { id: "jarf", icon: "🎉", name: "Jar filled", hint: "Fill a jar to its target", done: jars.some((j) => j.saved >= j.target) },
+  ];
+
+  const box = $("badges");
+  box.innerHTML = "";
+  BADGES.forEach((b) =>
+    box.append(h("div", "badge" + (b.done ? " earned" : ""), h("b", "", b.icon), h("span", "", b.name), h("small", "", b.hint)))
+  );
+
+  // celebrate newly earned badges, only while the Wins screen is open
+  if (!$("s-wins").hidden) {
+    const seen = JSON.parse(localStorage.getItem(WINS_KEY) || "[]");
+    const fresh = BADGES.filter((b) => b.done && !seen.includes(b.id));
+    if (fresh.length) {
+      toast("🎉 New win: " + fresh.map((b) => b.name).join(", "));
+      localStorage.setItem(WINS_KEY, JSON.stringify([...seen, ...fresh.map((b) => b.id)]));
+    }
+  }
+}
+
+function renderJars() {
+  const box = $("jars");
+  box.innerHTML = "";
+  if (!jars.length) { box.append(h("p", "empty", "No jars yet. Create one for something you're saving towards.")); return; }
+  jars.forEach((j) => {
+    const pct = Math.min(100, Math.round((j.saved / j.target) * 100));
+    const fill = h("div", "fill");
+    fill.style.height = pct + "%";
+    const glass = h("div", "glass", fill, h("span", "pct", pct + "%"));
+
+    const amt = h("input");
+    amt.type = "number"; amt.min = "1"; amt.placeholder = "₹ add";
+    amt.setAttribute("aria-label", "Amount to add to " + j.name);
+    const add = h("button", "", "Add");
+    add.type = "button";
+    add.addEventListener("click", () => {
+      const v = Math.round(parseFloat(amt.value) * 100);
+      if (!v || v <= 0) return;
+      j.saved += v; saveJars(); renderJars(); renderWins();
+    });
+    const del = h("button", "delete", "✕");
+    del.type = "button"; del.setAttribute("aria-label", "Delete " + j.name);
+    del.addEventListener("click", () => {
+      if (confirm(`Delete the "${j.name}" jar?`)) { jars = jars.filter((x) => x.id !== j.id); saveJars(); render(); }
+    });
+
+    box.append(h("div", "jar-card", glass,
+      h("div", "jar-info", h("strong", "", j.name),
+        h("small", "", `${money(j.saved)} of ${money(j.target)}` + (pct >= 100 ? " · Full! 🎉" : "")),
+        h("div", "jar-add", amt, add)),
+      del));
+  });
+}
+
+$("jar-form").addEventListener("submit", (e) => {
+  e.preventDefault();
+  jars.push({
+    id: Date.now() + Math.random(),
+    name: $("jar-name").value.trim(),
+    target: Math.round(parseFloat($("jar-target").value) * 100),
+    saved: 0,
+  });
+  saveJars(); e.target.reset(); render();
+});
+
 // ---------- Run ----------
 $("filter-month").addEventListener("change", render);
 function render() {
@@ -287,6 +408,8 @@ function render() {
   renderTable(list);
   renderList(list);
   renderPlan();
+  renderWins();
+  renderJars();
 }
 fillCategories();
 $("date").value = today();
