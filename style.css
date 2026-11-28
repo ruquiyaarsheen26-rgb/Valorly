@@ -1154,3 +1154,17 @@ footer {
   }
 
 }
+.valorly-footer {
+  text-align: center;
+  padding: 24px 12px;
+  margin-top: 35px;
+  color: #8da5ad;
+  font-size: 12px;
+  letter-spacing: 0.4px;
+  line-height: 2;
+  border-top: 1px solid rgba(255,255,255,0.08);
+}
+
+.valorly-footer span {
+  display: block;
+}
