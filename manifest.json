@@ -1,0 +1,26 @@
+
+{
+  "id": "/Valorly/",
+  "name": "Valorly - Personal Finance Tracker",
+  "short_name": "Valorly",
+  "description": "Your money, your control. Track expenses, manage savings and plan your financial goals.",
+  "start_url": "/Valorly/",
+  "scope": "/Valorly/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#08303F",
+  "theme_color": "#08303F",
+  "categories": [
+    "finance",
+    "productivity",
+    "utilities"
+  ],
+  "icons": [
+    {
+      "src": "favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any"
+    }
+  ]
+}
