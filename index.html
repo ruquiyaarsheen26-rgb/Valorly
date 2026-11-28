@@ -1,0 +1,139 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#031C28">
+  <title>Valorly | Your money, your control</title>
+  <link rel="icon" type="image/svg+xml" href="favicon.svg">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Cormorant+Garamond:wght@500;600&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="lock" class="lock">
+    <div class="lock-card">
+      <img src="favicon.svg" width="72" height="72" alt="">
+      <h2 id="lock-title"></h2>
+      <p id="lock-msg"></p>
+      <svg id="tree" viewBox="0 0 300 340" aria-label="Pattern lock: drag across the tree's nodes"></svg>
+      <div class="lock-links">
+        <button type="button" id="skip" class="link">Skip for now</button>
+        <button type="button" id="reset-lock" class="link">Forgot pattern?</button>
+      </div>
+    </div>
+  </div>
+
+  <div class="app">
+    <header class="top">
+      <div class="brand">
+        <img src="favicon.svg" alt="Valorly logo" width="52" height="52">
+        <div><h1>valorly</h1><p>your money, your control</p></div>
+      </div>
+      <div class="top-actions"><label class="month">Month <input type="month" id="filter-month"></label><button type="button" id="relock" class="soft">🔒 Lock</button></div>
+    </header>
+
+    <nav class="nav" aria-label="Main">
+      <button data-go="home" class="on"><span>🏠</span>Home</button>
+      <button data-go="add"><span>➕</span>Add</button>
+      <button data-go="insights"><span>📊</span>Insights</button>
+      <button data-go="plan"><span>🎯</span>Plan</button>
+      <button data-go="history"><span>🧾</span>History</button>
+    </nav>
+
+    <!-- HOME -->
+    <section class="screen" id="s-home">
+      <div class="hero">
+        <p class="greet" id="greet">Hey there</p>
+        <h2>Here's how your money is doing.</h2>
+        <small>Balance</small>
+        <div class="big" id="balance">₹0</div>
+        <div class="chips">
+          <div class="chip"><span>📥 Money in</span><strong id="income">₹0</strong></div>
+          <div class="chip"><span>📤 Money out</span><strong id="expenses">₹0</strong></div>
+          <div class="chip"><span>📈 Saved</span><strong id="rate">0%</strong></div>
+        </div>
+      </div>
+      <div class="note"><span>🌼</span><div><strong>Little reminder</strong><p id="tip"></p></div></div>
+      <div class="panel">
+        <h3>Spending by category</h3>
+        <div class="chart-box"><canvas id="pie"></canvas></div>
+      </div>
+      <div class="row-actions">
+        <button type="button" data-go="add">➕ Add a transaction</button>
+        <button type="button" id="demo" class="soft">✨ Load demo data</button>
+      </div>
+    </section>
+
+    <!-- ADD -->
+    <section class="screen" id="s-add" hidden>
+      <div class="panel">
+        <h3>Add a transaction</h3>
+        <p class="hint">Money in or money out? Pick one and fill the details.</p>
+        <div class="toggle" id="type-toggle">
+          <button type="button" data-type="expense" class="on">📤 Money out</button>
+          <button type="button" data-type="income">📥 Money in</button>
+        </div>
+        <form id="form">
+          <input type="number" id="amount" placeholder="Amount (₹)" step="0.01" min="0.01" required>
+          <select id="category" aria-label="Category"></select>
+          <input type="date" id="date" required>
+          <input type="text" id="note" placeholder="Note (optional)">
+          <button type="submit">Save</button>
+        </form>
+      </div>
+    </section>
+
+    <!-- INSIGHTS -->
+    <section class="screen" id="s-insights" hidden>
+      <div class="panel">
+        <h3>Income vs expenses</h3>
+        <p class="hint">Your last 6 months at a glance.</p>
+        <div class="chart-box"><canvas id="bars"></canvas></div>
+      </div>
+      <div class="panel">
+        <h3>Where your money went</h3>
+        <div id="insights"></div>
+      </div>
+      <div class="panel">
+        <h3>Spending table</h3>
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Category</th><th class="num">Transactions</th><th class="num">Total spent</th><th class="num">Share</th><th class="num">Average each</th></tr></thead>
+            <tbody id="table-body"></tbody>
+            <tfoot id="table-foot"></tfoot>
+          </table>
+        </div>
+      </div>
+    </section>
+
+    <!-- PLAN -->
+    <section class="screen" id="s-plan" hidden>
+      <div class="panel">
+        <h3>Big purchase planner 🎯</h3>
+        <p class="hint">Tell us what you want and when. We'll check it against your real income and spending.</p>
+        <form id="goal-form">
+          <input type="text" id="goal-name" placeholder="What are you buying? (e.g. Laptop)" required>
+          <input type="number" id="goal-cost" placeholder="Cost (₹)" min="1" required>
+          <input type="date" id="goal-date" required>
+          <button type="submit">Check my plan</button>
+        </form>
+        <div id="plan"></div>
+      </div>
+    </section>
+
+    <!-- HISTORY -->
+    <section class="screen" id="s-history" hidden>
+      <div class="panel">
+        <h3>All transactions</h3>
+        <ul id="list"></ul>
+      </div>
+    </section>
+
+    <footer>Your data stays in this browser on this device. 💛</footer>
+  </div>
+
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1"></script>
+  <script src="script.js"></script>
+</body>
+</html>
