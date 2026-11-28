@@ -143,3 +143,35 @@ footer { text-align: center; color: var(--aqua); opacity: .7; font-size: .85rem;
   .rank .amt { grid-column: 1 / -1; text-align: left; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+/* ---- Little wins ---- */
+.streak { text-align: center; border-radius: 26px; padding: 1.6rem; border: 1px solid rgba(165, 141, 102, .35); box-shadow: var(--shadow);
+  background: radial-gradient(circle at 90% 10%, rgba(165, 141, 102, .5), transparent 45%), linear-gradient(135deg, #1D7C95, #083A4F 65%, #052330); }
+.streak small { color: var(--aqua); }
+.streak-num { font-family: "Cormorant Garamond", Georgia, serif; font-size: 4rem; line-height: 1.1; color: #F1E4C8; font-weight: 600; }
+.streak-num em { font-size: 1.2rem; font-style: normal; color: var(--aqua); }
+.streak p { color: var(--sand); }
+
+.badges { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: .8rem; }
+.badge { border-radius: 20px; padding: 1rem; text-align: center; background: rgba(192, 213, 214, .08); border: var(--line); opacity: .45; filter: grayscale(.8); }
+.badge b { display: block; font-size: 2rem; }
+.badge span { display: block; font-weight: 600; color: #fff; }
+.badge small { color: var(--aqua); font-size: .78rem; }
+.badge.earned { opacity: 1; filter: none; background: linear-gradient(135deg, rgba(165, 141, 102, .3), rgba(165, 141, 102, .1)); border-color: rgba(165, 141, 102, .5); }
+
+/* ---- Goal jars ---- */
+.jars { display: grid; gap: .9rem; margin-top: 1.2rem; }
+.jar-card { display: flex; gap: 1rem; align-items: center; background: rgba(192, 213, 214, .08); border: var(--line); border-radius: 22px; padding: 1rem; }
+.glass { position: relative; width: 70px; height: 96px; flex: none; border: 3px solid var(--gold); border-radius: 10px 10px 24px 24px; overflow: hidden; background: rgba(3, 28, 40, .5); }
+.glass .fill { position: absolute; bottom: 0; left: 0; right: 0; background: linear-gradient(180deg, #D4BE94, #A58D66); transition: height .6s; }
+.glass .pct { position: absolute; inset: 0; display: grid; place-items: center; font-weight: 600; color: #fff; text-shadow: 0 1px 4px rgba(0, 0, 0, .6); }
+.jar-info { flex: 1; min-width: 0; }
+.jar-info strong { color: #fff; display: block; }
+.jar-info small { color: var(--aqua); display: block; margin-bottom: .4rem; }
+.jar-add { display: flex; gap: .5rem; }
+.jar-add input { width: 7rem; padding: .5rem .8rem; }
+.jar-add button { padding: .5rem 1rem; }
+
+/* ---- Toast ---- */
+.toast { position: fixed; left: 50%; bottom: 5.5rem; transform: translate(-50%, 20px); background: #C9B284; color: #052330; font-weight: 600;
+  padding: .7rem 1.2rem; border-radius: 99px; box-shadow: var(--shadow); opacity: 0; pointer-events: none; transition: opacity .3s, transform .3s; z-index: 50; }
+.toast.show { opacity: 1; transform: translate(-50%, 0); }
