@@ -39,6 +39,7 @@
       <button data-go="insights"><span>📊</span>Insights</button>
       <button data-go="plan"><span>🎯</span>Plan</button>
       <button data-go="history"><span>🧾</span>History</button>
+      <button data-go="wins"><span>🏆</span>Wins</button>
     </nav>
 
     <!-- HOME -->
@@ -120,6 +121,16 @@
         </form>
         <div id="plan"></div>
       </div>
+      <div class="panel">
+        <h3>Goal jars 🫙</h3>
+        <p class="hint">Fill a jar for each thing you're saving towards.</p>
+        <form id="jar-form">
+          <input type="text" id="jar-name" placeholder="Jar name (e.g. Goa trip)" required>
+          <input type="number" id="jar-target" placeholder="Target (₹)" min="1" required>
+          <button type="submit">Create jar</button>
+        </form>
+        <div class="jars" id="jars"></div>
+      </div>
     </section>
 
     <!-- HISTORY -->
@@ -130,8 +141,24 @@
       </div>
     </section>
 
+    <!-- WINS -->
+    <section class="screen" id="s-wins" hidden>
+      <div class="streak">
+        <small>No-spend streak</small>
+        <div class="streak-num"><span id="streak-num">0</span> <em>days</em></div>
+        <p id="streak-msg"></p>
+      </div>
+      <div class="panel">
+        <h3>Little wins 🌼</h3>
+        <p class="hint">Small steps count. Every badge is just a pat on the back.</p>
+        <div class="badges" id="badges"></div>
+      </div>
+    </section>
+
     <footer>Your data stays in this browser on this device. 💛</footer>
   </div>
+
+  <div id="toast" class="toast" role="status"></div>
 
   <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1"></script>
   <script src="script.js"></script>
