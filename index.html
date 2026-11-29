@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -149,6 +148,21 @@
         <label class="month">
           Month
           <input type="month" id="filter-month">
+        </label>
+
+        <!-- CURRENCY (symbol and format only, amounts are not converted) -->
+        <label class="month" title="Changes the symbol only. Amounts aren't converted.">
+          Currency
+          <select id="currency" aria-label="Currency">
+            <option value="INR">₹ INR</option>
+            <option value="USD">$ USD</option>
+            <option value="EUR">€ EUR</option>
+            <option value="GBP">£ GBP</option>
+            <option value="AED">AED</option>
+            <option value="AUD">A$ AUD</option>
+            <option value="CAD">C$ CAD</option>
+            <option value="SGD">S$ SGD</option>
+          </select>
         </label>
 
         <button type="button" id="relock" class="soft">
