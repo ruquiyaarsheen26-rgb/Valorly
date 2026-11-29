@@ -377,7 +377,8 @@ function renderCharts(list) {
   const tooltip = {
     callbacks: {
       label: (context) =>
-        `${context.label || context.dataset.label}: ${sym()}${Number(context.raw).toLocaleString(locale())}`
+        ` ${context.label || context.dataset.label}: ${sym()}${Number(context.raw).toLocaleString(locale())}`
+    }
   };
 
   if (pieCanvas) {
