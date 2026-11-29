@@ -1,4 +1,3 @@
-
 :root {
   --navy: #083A4F;
   --gold: #A58D66;
@@ -106,6 +105,20 @@ select {
 .month {
   font-size: .85rem;
   color: var(--aqua);
+}
+
+/* Month and Currency controls in the header */
+.top-actions .month {
+  display: flex;
+  align-items: center;
+  gap: .4rem;
+}
+
+.top-actions .month input,
+.top-actions .month select {
+  padding: .5rem .8rem;
+  border-radius: 14px;
+  cursor: pointer;
 }
 
 
@@ -1138,6 +1151,11 @@ footer {
   .top-actions .month {
     width: 100%;
   }
+
+  .top-actions .month input,
+  .top-actions .month select {
+    flex: 1;
+  }
 }
 
 
@@ -1154,6 +1172,10 @@ footer {
   }
 
 }
+
+
+/* ---- VALORLY CREATOR FOOTER ---- */
+
 .valorly-footer {
   text-align: center;
   padding: 24px 12px;
