@@ -28,7 +28,24 @@
 </head>
 
 <body>
-
+<script>
+  function showErr(msg) {
+    const d = document.createElement("div");
+    d.style.cssText = "position:fixed;top:0;left:0;right:0;z-index:99999;background:#b00020;color:#fff;padding:8px;font:12px monospace;white-space:pre-wrap";
+    d.textContent = msg;
+    document.body.appendChild(d);
+  }
+  window.addEventListener("error", (e) => {
+    if (e.target && (e.target.src || e.target.href)) {
+      showErr("Failed to load: " + (e.target.src || e.target.href));
+    } else {
+      showErr("Error: " + e.message + " (" + (e.filename || "").split("/").pop() + ":" + e.lineno + ")");
+    }
+  }, true);
+  window.addEventListener("unhandledrejection", (e) => {
+    showErr("Promise error: " + (e.reason && e.reason.message || e.reason));
+  });
+</script>
   <!-- AUTHENTICATION SCREEN -->
   <section id="auth-screen" class="auth-screen">
 
