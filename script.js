@@ -92,12 +92,43 @@ function h(tag, cls, ...kids) {
   return element;
 }
 
+// ---------- CURRENCY (symbol and format only, no conversion) ----------
+const CURRENCIES = {
+  INR: "en-IN",
+  USD: "en-US",
+  EUR: "de-DE",
+  GBP: "en-GB",
+  AED: "en-AE",
+  AUD: "en-AU",
+  CAD: "en-CA",
+  SGD: "en-SG"
+};
+
+let cur = localStorage.getItem("currency") || "INR";
+if (!CURRENCIES[cur]) cur = "INR";
+
+function locale() {
+  return CURRENCIES[cur];
+}
+
+function sym() {
+  return new Intl.NumberFormat(locale(), { style: "currency", currency: cur })
+    .formatToParts(0)
+    .find((p) => p.type === "currency").value;
+}
+
 function money(paise) {
-  return new Intl.NumberFormat("en-IN", {
+  return new Intl.NumberFormat(locale(), {
     style: "currency",
-    currency: "INR",
+    currency: cur,
     maximumFractionDigits: 0
   }).format((Number(paise) || 0) / 100);
+}
+
+function applyCurrency() {
+  if ($("amount")) $("amount").placeholder = `Amount (${sym()})`;
+  if ($("goal-cost")) $("goal-cost").placeholder = `Cost (${sym()})`;
+  if ($("jar-target")) $("jar-target").placeholder = `Target (${sym()})`;
 }
 
 function today() {
@@ -346,8 +377,7 @@ function renderCharts(list) {
   const tooltip = {
     callbacks: {
       label: (context) =>
-        ` ${context.label || context.dataset.label}: ₹${Number(context.raw).toLocaleString("en-IN")}`
-    }
+        `${context.label || context.dataset.label}: ${sym()}${Number(context.raw).toLocaleString(locale())}`
   };
 
   if (pieCanvas) {
@@ -438,7 +468,7 @@ function renderCharts(list) {
           y: {
             grid: { color: "rgba(192,213,214,.15)" },
             ticks: {
-              callback: (v) => "₹" + v.toLocaleString("en-IN")
+              callback: (v) => sym() + v.toLocaleString(locale())
             }
           },
           x: {
@@ -518,7 +548,7 @@ function renderInsights(list) {
       : stat(
           "misc",
           "Miscellaneous",
-          "₹0",
+                    money(0),
           "Nothing uncategorised. Nice."
         )
   );
@@ -892,7 +922,7 @@ function renderJars() {
     amount.type = "number";
     amount.min = "0.01";
     amount.step = "0.01";
-    amount.placeholder = "₹ add";
+    amount.placeholder = sym() + " add";
     amount.setAttribute("aria-label", "Amount to add to " + jar.name);
 
     const add = h("button", "", "Add");
@@ -1214,7 +1244,7 @@ if ($("greet")) {
 }
 
 const TIPS = [
-  "Small savings add up. Even ₹100 a day is ₹36,500 a year.",
+  "Small savings add up. A little every day becomes a lot over a year.",
   "Track it, don't judge it. Knowing where money goes is the first win.",
   "Pay yourself first: move your savings out the day your income arrives.",
   "Wait 24 hours before any unplanned big purchase."
@@ -2045,5 +2075,18 @@ async function initializeValorlyAuth() {
 if ($("main-app")) $("main-app").hidden = true;
 if ($("lock")) $("lock").hidden = true;
 if ($("auth-screen")) $("auth-screen").hidden = false;
+// ---------- CURRENCY INIT ----------
+if ($("currency")) {
+  $("currency").value = cur;
 
+  $("currency").addEventListener("change", (event) => {
+    cur = event.target.value;
+    localStorage.setItem("currency", cur);
+    applyCurrency();
+    render();
+    toast("Currency symbol changed. Amounts are not converted.");
+  });
+}
+
+applyCurrency();
 initializeValorlyAuth();
